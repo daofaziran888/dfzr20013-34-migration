@@ -32,16 +32,25 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        with self.edit_many([module]) as records:
+            yield records[module]
+
+    @contextmanager
+    def edit_many(self, modules):
+        """原子编辑多个模块；跨模块凭证和车辆记录必须一起提交。"""
+        names = tuple(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {name: self.read(db, name) for name in names}
+            token = self.active.set((db, names, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for name in names:
+                    db.execute(
+                        "INSERT INTO modules(name, records) VALUES (?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (name, json.dumps(records[name], ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -55,10 +64,20 @@ class Store:
     def module_names(self):
         return sorted(SEED_ROWS)
 
+    def optional_module_names(self):
+        """非种子模块（如迁移凭证）也允许注册，路由据此分派。"""
+        with closing(self.connect()) as db:
+            names = [row[0] for row in db.execute("SELECT name FROM modules")]
+        return sorted(set(names))
+
     def rows(self, module):
         active = self.active.get()
         if active:
             db, current, records = active
+            if isinstance(current, tuple):
+                if module not in records and self.read(db, module):
+                    records[module] = self.read(db, module)
+                return records.get(module, [])
             return records if module == current else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
@@ -92,3 +111,24 @@ class Store:
 
 
 store = Store()
+
+
+def ensure_arrival_baseline() -> None:
+    """旧库升级：给已有车辆补上迁移所需的稳定身份，不覆盖任何时间原文。
+
+    只在字段缺失时写入，保证旧环境接续后同一辆车的迁移凭证幂等键稳定；
+    迁移本身仍需显式触发，不会在启动时偷偷改写到站时间。
+    """
+    from app.domain.arrival_time import date_from_text
+
+    with store.edit("transport") as rows:
+        for row in rows:
+            if not row.get("车辆编号"):
+                row["车辆编号"] = (
+                    str(row.get("登记编号") or "").strip() or f"record-{row.get('id')}"
+                )
+            if not row.get("用车日期"):
+                row["用车日期"] = date_from_text(str(row.get("到达时间") or "")) or ""
+
+
+ensure_arrival_baseline()

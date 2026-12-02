@@ -17,6 +17,12 @@ export type ModuleMeta = {
   statuses: string[]
   actions: string[]
   actionTargets: Record<string, string>
+  /** 动作需要随请求提交的字段，如补报地点/来源时区。 */
+  actionValues?: Record<string, string[]>
+  /** 是否提供过渡期迁移入口。 */
+  migration?: boolean
+  /** 是否提供旧迎宾节点补关联的同步入口。 */
+  syncLinks?: boolean
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
   metrics: string[]
 }

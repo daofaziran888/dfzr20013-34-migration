@@ -12,6 +12,26 @@
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
+        <button
+          v-if="meta.migration"
+          class="btn"
+          data-testid="migrate-arrivals"
+          type="button"
+          :disabled="migrating"
+          @click="migrateArrivals"
+        >
+          {{ migrating ? '迁移中…' : '迁移到场时刻' }}
+        </button>
+        <button
+          v-if="meta.syncLinks"
+          class="btn"
+          data-testid="sync-schedule-links"
+          type="button"
+          :disabled="migrating"
+          @click="syncScheduleLinks"
+        >
+          同步迎宾关联
+        </button>
       </div>
     </header>
 
@@ -86,8 +106,26 @@
       </form>
     </div>
 
+    <div v-if="actionDialog" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction">
+        <h3>{{ actionDialog.action }} · {{ actionDialog.row.id }}</h3>
+        <p v-if="actionDialog.hint" class="page-desc">{{ actionDialog.hint }}</p>
+        <label v-for="field in actionDialog.fields" :key="field" class="create-field">
+          <span>{{ field }}</span>
+          <input v-model="actionValues[field]" :data-testid="`action-value-${field}`" :placeholder="field === '来源时区' ? '如：北京时间 / +08:00' : ''" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="actionDialog = null">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit" :disabled="acting">
+            {{ acting ? '提交中…' : '确认' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="noticeMessage" class="notice-text" data-testid="notice">{{ noticeMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -100,8 +138,10 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  migrateArrivals as applyMigration,
   moduleMeta,
   runAction as applyAction,
+  syncScheduleLinks as applySyncLinks,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
@@ -110,11 +150,21 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const noticeMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const migrating = ref(false)
+const acting = ref(false)
+const actionValues = ref<Record<string, string>>({})
+const actionDialog = ref<{
+  action: string
+  row: EntryRow
+  fields: string[]
+  hint: string
+} | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -167,12 +217,82 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  noticeMessage.value = ''
+  const fields = meta.actionValues?.[action]
+  if (fields?.length) {
+    actionValues.value = Object.fromEntries(
+      fields.map((field) => [field, field === '来源时区' ? '' : String(row[field] ?? '')]),
+    )
+    const hint =
+      action === '补报到场'
+        ? '旧到达时间只有来源时区确认后才换算成正式到站；不能默认猜测。'
+        : action === '补报地点'
+          ? '只补充地点不会替司机确认时区，未确证的到场时刻仍不可用于启动迎宾。'
+          : ''
+    actionDialog.value = { action, row, fields, hint }
+    return
+  }
+  await submitActionValues(action, Number(row.id), {})
+}
+
+async function submitAction() {
+  if (!actionDialog.value) return
+  await submitActionValues(
+    actionDialog.value.action,
+    Number(actionDialog.value.row.id),
+    { ...actionValues.value },
+  )
+}
+
+async function submitActionValues(
+  action: string,
+  id: number,
+  values: Record<string, string>,
+) {
+  acting.value = true
+  errorMessage.value = ''
+  noticeMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, id, action, values)
     if (!result.ok) throw new Error(result.message)
+    actionDialog.value = null
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  } finally {
+    acting.value = false
+  }
+}
+
+async function migrateArrivals() {
+  migrating.value = true
+  errorMessage.value = ''
+  noticeMessage.value = ''
+  try {
+    const result = await applyMigration(meta.key)
+    if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '迁移失败'
+  } finally {
+    migrating.value = false
+  }
+}
+
+async function syncScheduleLinks() {
+  migrating.value = true
+  errorMessage.value = ''
+  noticeMessage.value = ''
+  try {
+    const result = await applySyncLinks(meta.key)
+    if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '同步失败'
+  } finally {
+    migrating.value = false
   }
 }
 

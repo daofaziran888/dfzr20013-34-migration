@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 补报类动作随动作提交的字段（地点、来源时区、到达时间等）。
+    values: dict[str, Any] = Field(default_factory=dict)

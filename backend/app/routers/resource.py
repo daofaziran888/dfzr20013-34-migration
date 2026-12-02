@@ -94,5 +94,35 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload.values)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
+
+
+@router.post("/{module}/migrate-arrivals", response_model=ActionResult)
+def migrate_arrivals(module: str) -> ActionResult:
+    """过渡期迁移入口：重复执行只复用原凭证，不复制可用凭证。"""
+    service = require_service(module)
+    migrate = getattr(service, "migrate_arrivals", None)
+    if migrate is None:
+        raise HTTPException(status_code=404, detail=f"{service.ENTITY}不需要迁移到场时刻")
+    result = migrate()
+    message = (
+        f"到场时刻迁移完成：处理 {result['migrated']} 条，"
+        f"已确证 {result['confirmed']} 条，待补报 {result['pending']} 条"
+    )
+    return ActionResult(ok=True, message=message, entry=result)
+
+
+@router.post("/{module}/sync-schedule-links", response_model=ActionResult)
+def sync_schedule_links(module: str) -> ActionResult:
+    """旧迎宾节点补关联：把已可确证的到场凭证同步到排期。"""
+    service = require_service(module)
+    sync = getattr(service, "migrate_schedule_links", None)
+    if sync is None:
+        raise HTTPException(status_code=404, detail=f"{service.ENTITY}没有排期关联可同步")
+    result = sync()
+    return ActionResult(
+        ok=True,
+        message=f"已把 {result['synced']} 个迎宾节点的前置到场核对补齐",
+        entry=result,
+    )

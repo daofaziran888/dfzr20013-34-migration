@@ -20,6 +20,7 @@ from app.services.emergency import EmergencyService
 from app.services.rehearsal_schedule import RehearsalScheduleService
 from app.services.contract import ContractService
 from app.services.post_wedding import PostWeddingService
+from app.services.arrival_voucher import ArrivalVoucherService
 
 SERVICES: dict[str, BaseModuleService] = {
     "proposal": ProposalService(),
@@ -40,6 +41,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "rehearsal_schedule": RehearsalScheduleService(),
     "contract": ContractService(),
     "post_wedding": PostWeddingService(),
+    "arrival_voucher": ArrivalVoucherService(),
 }
 
 
